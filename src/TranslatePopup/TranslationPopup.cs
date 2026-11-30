@@ -22,7 +22,7 @@ internal sealed class TranslationPopup
     public const double TextWidth = 400; // longest line, DIP
     public const double MinCardWidth = 220;
     public const int AnimationMs = 120;
-    public const double SlideDip = 8;
+    private const double ShadowBlur = 32, ShadowDepth = 4, ShadowInset = 8; // DIP; blur + depth must fit in Padding
 
     private static readonly Brush CardHitBrush = Frozen(Color.FromArgb(1, 0, 0, 0));
     private static readonly FontFamily TextFont = new("Segoe UI Variable Text, Segoe UI");
@@ -34,7 +34,8 @@ internal sealed class TranslationPopup
     private readonly HwndSource _source;   // text
     private readonly AcrylicLayer _acrylic;
     private readonly Grid _content;
-    private readonly TranslateTransform _slide = new();
+    private readonly Grid _shadowHost; // the card's shadow, cut out where the card is
+    private readonly System.Windows.Media.Effects.DropShadowEffect _shadowEffect;
     private readonly TextBlock _sourceLabel, _arrow, _targetLabel, _chevron;
     private readonly Border _targetButton;
     private readonly Border _cardBorder;
@@ -205,7 +206,6 @@ internal sealed class TranslationPopup
             Margin = new Thickness(Padding),
             MinWidth = MinCardWidth,
             UseLayoutRounding = true,
-            RenderTransform = _slide,
             Children =
             {
                 // Alpha 1, not 0: in a layered window fully transparent pixels let clicks through. The card must
@@ -214,6 +214,45 @@ internal sealed class TranslationPopup
             },
         };
         TextOptions.SetTextFormattingMode(_content, TextFormattingMode.Ideal);
+
+        // The shadow, drawn here by WPF: the acrylic window is cut to the card's shape by its region, so it
+        // can't hold a shadow any more. A black rounded rectangle casts it, and the clip cuts out the card
+        // itself, so neither the rectangle nor the shadow darkens the acrylic.
+        _shadowEffect = new System.Windows.Media.Effects.DropShadowEffect
+        {
+            Color = Colors.Black,
+            BlurRadius = ShadowBlur,
+            ShadowDepth = ShadowDepth,
+            Direction = 270,
+            RenderingBias = System.Windows.Media.Effects.RenderingBias.Quality,
+        };
+        _shadowHost = new Grid
+        {
+            IsHitTestVisible = false,
+            // Well inside the card: an exact match left the cut-out's anti-aliased edge showing a fringe of the
+            // black rectangle (a dark outline on the corners), and a shallow inset left the shadow at full
+            // strength right at the card's edge, where the cut-out ended it in a hard dark line.
+            Children =
+            {
+                new Border
+                {
+                    Margin = new Thickness(ShadowInset),
+                    CornerRadius = new CornerRadius(Radius - ShadowInset),
+                    Background = Brushes.Black,
+                    Effect = _shadowEffect,
+                },
+            },
+        };
+        _shadowHost.SizeChanged += (_, e) =>
+        {
+            var (w, h) = (e.NewSize.Width, e.NewSize.Height);
+            var around = new RectangleGeometry(new Rect(-Padding, -Padding, w + 2 * Padding, h + 2 * Padding));
+            var card = new RectangleGeometry(new Rect(0, 0, w, h), Radius, Radius);
+            var clip = new CombinedGeometry(GeometryCombineMode.Exclude, around, card);
+            clip.Freeze();
+            _shadowHost.Clip = clip;
+        };
+        _content.Children.Insert(0, _shadowHost);
         _content.MouseLeftButtonDown += StartDrag;
         _content.MouseMove += Drag;
         _content.MouseLeftButtonUp += (_, _) => _content.ReleaseMouseCapture();
@@ -405,7 +444,9 @@ internal sealed class TranslationPopup
         _targetLabel.Foreground = _textBrush;
         _chevron.Foreground = _mutedBrush;
         _copyIcon.Foreground = _mutedBrush;
-        _acrylic.ApplyTheme(dark, translucent, tintOpacity, shadowOpacity);
+        _acrylic.ApplyTheme(dark, translucent, tintOpacity);
+        _shadowEffect.Opacity = Math.Clamp(shadowOpacity, 0, 100) / 100.0;
+        _shadowHost.Visibility = shadowOpacity > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private static SolidColorBrush Frozen(Color color)
@@ -448,15 +489,16 @@ internal sealed class TranslationPopup
 
         var opening = !IsOpen;
         _acrylic.Layout(width, height, scale, Padding, Radius);
-        SetWindowPos(_backdrop.Handle, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        SetWindowPos(hwnd, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetCardRegion(width, height, scale);
+        SetWindowsPos(Windows, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        FitToWindow();
         _card = new RECT { Left = x + pad, Top = y + pad, Right = x + width - pad, Bottom = y + height - pad };
 
         if (opening)
         {
             IsOpen = true;
             _moved = false;
-            AnimateIn(scale);
+            AnimateIn();
         }
         if (!_preview && !Pinned && _mouseHook is null)
             _mouseHook = new MouseDownHook(OnMouseDown);
@@ -467,34 +509,76 @@ internal sealed class TranslationPopup
             _source.Dispatcher.BeginInvoke(DispatcherPriority.Loaded, VerifyFit);
     }
 
+    /// <summary>
+    /// Cuts the acrylic window to the card's rounded rectangle, so DWM can't draw the host backdrop's square
+    /// corners even on the frames where it ignores the composition clip. A region's edge isn't anti-aliased,
+    /// so it is 1 px larger than the card: the smooth composition edge stays whole inside it, and the 1 px
+    /// left over sits under the hairline border.
+    /// </summary>
+    private void SetCardRegion(int width, int height, double scale)
+    {
+        var pad = (int)Math.Round(Padding * scale);
+        var diameter = (int)Math.Round(2 * Radius * scale) + 2;
+        var region = CreateRoundRectRgn(pad - 1, pad - 1, width - pad + 2, height - pad + 2, diameter, diameter);
+        if (region != IntPtr.Zero && SetWindowRgn(_backdrop.Handle, region, true) == 0)
+            DeleteObject(region); // not taken: still ours
+    }
+
+    [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr handle);
+
     /// <summary>Window size in physical pixels for the current content, card plus shadow padding.</summary>
     private (int Width, int Height) MeasureWindow(double scale)
     {
         _content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var desired = _content.DesiredSize;
+        // That measure left WPF laying the card out at its natural size; lay it out at the window's again.
+        FitToWindow();
         // A pixel or two of slack: layout rounding at arrange time can come out a hair narrower than the
         // measure, which would wrap the text onto a line the window has no room for.
         return ((int)Math.Ceiling((desired.Width + 2) * scale), (int)Math.Ceiling((desired.Height + 1) * scale));
+    }
+
+    /// <summary>
+    /// Lays the WPF content out at exactly the window's size. The acrylic card fills the window (less the
+    /// padding), so the WPF card — and the shadow's cut-out with it — must too: measuring the content
+    /// "unconstrained" otherwise left it 2 px narrower than the acrylic, and the shadow fell on the
+    /// acrylic's right and bottom edges as a dark line.
+    /// </summary>
+    private void FitToWindow()
+    {
+        if (!GetWindowRect(_source.Handle, out var rect) || rect.Right <= rect.Left)
+            return;
+        var scale = CurrentScale();
+        var size = new Size((rect.Right - rect.Left) / scale, (rect.Bottom - rect.Top) / scale);
+        _content.Measure(size);
+        _content.Arrange(new Rect(size));
     }
 
     private void VerifyFit()
     {
         if (!IsOpen || !GetWindowRect(_source.Handle, out var rect))
             return;
+        if (Environment.GetEnvironmentVariable("TP_DEBUG_LAYOUT") is { } logFile)
+        {
+            GetWindowRect(_backdrop.Handle, out var back);
+            var tl = _cardBorder.PointToScreen(new Point(0, 0));
+            var br = _cardBorder.PointToScreen(new Point(_cardBorder.ActualWidth, _cardBorder.ActualHeight));
+            var pad = Math.Round(Padding * CurrentScale());
+            System.IO.File.AppendAllText(logFile,
+                $"scale {CurrentScale()} text {rect.Left},{rect.Top}-{rect.Right},{rect.Bottom} back {back.Left},{back.Top}-{back.Right},{back.Bottom}\n" +
+                $"  wpf card {tl.X},{tl.Y}-{br.X},{br.Y}  composition card {rect.Left + pad},{rect.Top + pad}-{rect.Right - pad},{rect.Bottom - pad}\n");
+        }
         var (width, height) = MeasureWindow(CurrentScale());
         if (Math.Abs(rect.Right - rect.Left - width) > 1 || Math.Abs(rect.Bottom - rect.Top - height) > 1)
             Place();
     }
 
-    private void AnimateIn(double scale)
+    /// <summary>A short fade in, acrylic and text together.</summary>
+    private void AnimateIn()
     {
-        _acrylic.AnimateIn(scale);
-        var duration = TimeSpan.FromMilliseconds(AnimationMs);
-        _content.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, duration));
-        _slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(SlideDip, 0, duration * 2)
-        {
-            EasingFunction = new ExponentialEase { EasingMode = EasingMode.EaseOut, Exponent = 6 },
-        });
+        _acrylic.AnimateIn();
+        _content.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(AnimationMs)));
     }
 
     // Dragging: both windows move together (an owned window doesn't follow its owner by itself).
@@ -512,17 +596,25 @@ internal sealed class TranslationPopup
         if (!_dragging)
             return;
         GetCursorPos(out var now);
-        var x = _dragOrigin.Left + now.X - _dragStart.X;
-        var y = _dragOrigin.Top + now.Y - _dragStart.Y;
-        const uint move = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
-        SetWindowPos(_backdrop.Handle, IntPtr.Zero, x, y, 0, 0, move);
-        SetWindowPos(_source.Handle, IntPtr.Zero, x, y, 0, 0, move);
+        MoveTo(_dragOrigin.Left + now.X - _dragStart.X, _dragOrigin.Top + now.Y - _dragStart.Y);
+    }
+
+    /// <summary>Moves both windows (top-left of the window, physical pixels) and keeps it there.</summary>
+    public void MoveTo(int x, int y)
+    {
+        if (!IsOpen || !GetWindowRect(_source.Handle, out var rect))
+            return;
+        SetWindowsPos(Windows, IntPtr.Zero, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         var pad = (int)Math.Round(Padding * CurrentScale());
-        var width = _dragOrigin.Right - _dragOrigin.Left;
-        var height = _dragOrigin.Bottom - _dragOrigin.Top;
-        _card = new RECT { Left = x + pad, Top = y + pad, Right = x + width - pad, Bottom = y + height - pad };
+        _card = new RECT { Left = x + pad, Top = y + pad, Right = x + rect.Right - rect.Left - pad, Bottom = y + rect.Bottom - rect.Top - pad };
         _moved = true; // later content updates keep it where it was dropped
     }
+
+    /// <summary>Acrylic and text windows, always positioned together.</summary>
+    private IntPtr[] Windows => new[] { _backdrop.Handle, _source.Handle };
+
+    /// <summary>Dev: the window's top-left, physical pixels.</summary>
+    public POINT Position => GetWindowRect(_source.Handle, out var r) ? new POINT { X = r.Left, Y = r.Top } : default;
 
     /// <summary>The target language button: RU / UA / SP / EN, the current one ticked, the detected one off.</summary>
     public void OpenLanguageMenu()
@@ -580,8 +672,7 @@ internal sealed class TranslationPopup
         _mouseHook?.Dispose();
         _mouseHook = null;
         const uint hide = SWP_HIDEWINDOW | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
-        SetWindowPos(_source.Handle, IntPtr.Zero, 0, 0, 0, 0, hide);
-        SetWindowPos(_backdrop.Handle, IntPtr.Zero, 0, 0, 0, 0, hide);
+        SetWindowsPos(Windows, IntPtr.Zero, 0, 0, 0, 0, hide);
     }
 
     private void CopyTranslation()

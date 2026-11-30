@@ -11,7 +11,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyTitle>Translate Popup</AssemblyTitle>
     <Product>Translate Popup</Product>
-    <Version>0.1.0</Version>
+    <Version>0.1.3</Version>
     <!-- Lives in the tray all day: favour a small footprint over GC throughput. -->
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>

@@ -12,7 +12,8 @@ internal sealed class TrayIcon : IDisposable
 {
     private const int CallbackMessage = 0x8000 + 1; // WM_APP + 1
     private const int WM_LBUTTONUP = 0x0202, WM_RBUTTONUP = 0x0205;
-    private const string Tip = "Translate Popup — press Ctrl+C twice";
+    // The version is in the tooltip, so hovering the icon tells which build is running.
+    private static readonly string Tip = $"Translate Popup {AboutWindow.Version} — press Ctrl+C twice";
 
     private readonly HwndSource _window;
     private readonly IntPtr _hIcon;

@@ -1,0 +1,41 @@
+# Changelog
+
+## 0.1.3 — 2026-11-30
+
+### Fixed
+- A dark 1 px line inside the card's right (and bottom) edge that grew with the shadow slider. Measuring the
+  text to size the popup left WPF laying its card out 2 px narrower than the acrylic card, so the shadow's
+  cut-out missed the acrylic's last pixels. The content is now laid out at the window's size after every measure.
+- The shadow starts a little further inside the card, so it fades in smoothly at the card's edge instead of
+  ending in a hard dark line.
+
+## 0.1.2 — 2026-11-30
+
+### Fixed
+- A thin dark outline along the card's rounded corners (from 0.1.1's new shadow): the rectangle casting the
+  shadow matched the card exactly, and the anti-aliased cut-out let a fringe of it show. It now sits 2 px inside.
+
+## 0.1.1 — 2026-11-30
+
+### Fixed
+- Dark triangles flashing in the card's corners, still or while dragging. Windows now and then drew the
+  acrylic blur as a square, ignoring its rounded clip; the acrylic window is now cut to the card's shape
+  with a window region, which nothing can draw past. The shadow moved to the text window to stay whole.
+- Both popup windows (acrylic and text) now move and resize in one step, so they can't drift a frame apart
+  while dragging.
+
+### Changed
+- The popup fades in without the small upward slide (the rounded region stays in place).
+- The tray icon's tooltip shows the version.
+
+## 0.1.0 — 2026-11-29
+
+First release.
+
+- Ctrl+C twice translates the selected text in a Windows 11 acrylic popup next to the pointer.
+- Detects the source language; per-language default targets in the tray menu (English and Spanish → Russian,
+  Russian and Ukrainian → English, others → Russian) and a target menu in the popup header (RU / UA / SP / EN).
+- Two free Google endpoints with fallback when one is rate-limited.
+- Selectable, copyable text; draggable popup; 640 px max height with a Windows 11-style scrollbar.
+- Appearance sliders with live preview: background transparency, shadow opacity, font size.
+- Start with Windows via Run key, Startup folder shortcut or Task Scheduler; About box.

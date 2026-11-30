@@ -110,6 +110,19 @@ public partial class App : Application
             if (fast)
             {
                 _popup.ShowResult("en", "ru", result);
+                // TP_DEMO_MOVE: slide the popup to and fro like a drag, to catch artefacts while it moves.
+                if (Environment.GetEnvironmentVariable("TP_DEMO_MOVE") is not null)
+                {
+                    var step = 0;
+                    var mover = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+                    mover.Tick += (_, _) =>
+                    {
+                        var p = _popup.Position;
+                        var dx = (step++ / 40) % 2 == 0 ? 3 : -3;
+                        _popup.MoveTo(p.X + dx, p.Y + (dx > 0 ? 1 : -1));
+                    };
+                    mover.Start();
+                }
                 if (Environment.GetEnvironmentVariable("TP_DEMO_MENU") is not null)
                     Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, _popup.OpenLanguageMenu);
                 return;

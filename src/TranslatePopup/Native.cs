@@ -66,6 +66,37 @@ internal static class Native
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
 
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int widthEllipse, int heightEllipse);
+
+    /// <summary>Takes ownership of the region (the system deletes it).</summary>
+    [DllImport("user32.dll")]
+    public static extern int SetWindowRgn(IntPtr hWnd, IntPtr region, bool redraw);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr BeginDeferWindowPos(int count);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr DeferWindowPos(IntPtr info, IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool EndDeferWindowPos(IntPtr info);
+
+    /// <summary>Positions several windows in one step, so they never show up a frame apart.</summary>
+    public static void SetWindowsPos(IntPtr[] windows, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags)
+    {
+        var info = BeginDeferWindowPos(windows.Length);
+        foreach (var hwnd in windows)
+        {
+            if (info != IntPtr.Zero)
+                info = DeferWindowPos(info, hwnd, insertAfter, x, y, cx, cy, flags);
+        }
+        if (info != IntPtr.Zero && EndDeferWindowPos(info))
+            return;
+        foreach (var hwnd in windows) // DeferWindowPos refused (e.g. a window on another thread): one by one
+            SetWindowPos(hwnd, insertAfter, x, y, cx, cy, flags);
+    }
+
     /// <summary>Work area and DPI scale (1.0 = 96 dpi) of the monitor under <paramref name="point"/>.</summary>
     public static (RECT Work, double Scale) MonitorAt(POINT point)
     {

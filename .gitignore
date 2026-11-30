@@ -5,3 +5,6 @@ dist/
 .vs/
 screen*.png
 probe.txt
+sheet.png
+move*.png
+layout.txt

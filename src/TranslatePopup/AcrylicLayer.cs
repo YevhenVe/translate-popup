@@ -9,19 +9,17 @@ namespace TranslatePopup;
 
 /// <summary>
 /// The popup's background, drawn by Windows.UI.Composition in its own window under the WPF text window:
-/// a soft shadow, then the card itself — the system host backdrop brush (the blur Windows uses for its own
+/// the card — the system host backdrop brush (the blur Windows uses for its own
 /// acrylic) under a tint, clipped to an anti-aliased rounded rectangle — and a hairline border on top.
-/// DWM can only round windows by 8 px, so the 16 px corners have to come from here.
+/// DWM can only round windows by 8 px, so the 16 px corners have to come from here. The window also gets a
+/// rounded region (see TranslationPopup): DWM now and then drew the host backdrop square, ignoring the clip,
+/// and a region is the one boundary it never draws past. The shadow lives in the WPF window instead.
 /// </summary>
 internal sealed class AcrylicLayer
 {
     private readonly Compositor _compositor;
     private readonly DesktopWindowTarget _target;
     private readonly ContainerVisual _root;
-    private readonly LayerVisual _shadowLayer;
-    private readonly ShapeVisual _shadowShape;
-    private readonly CompositionRoundedRectangleGeometry _shadowGeometry;
-    private readonly DropShadow _shadow;
     private readonly ContainerVisual _card;
     private readonly CompositionRoundedRectangleGeometry _clipGeometry;
     private readonly SpriteVisual _backdrop;
@@ -31,7 +29,7 @@ internal sealed class AcrylicLayer
     private readonly CompositionRoundedRectangleGeometry _borderGeometry;
     private readonly CompositionSpriteShape _borderShape;
     private readonly CompositionColorBrush _borderBrush;
-    private readonly CompositionColorBrush _shadowFill;
+
 
     public AcrylicLayer(IntPtr hwnd)
     {
@@ -46,32 +44,20 @@ internal sealed class AcrylicLayer
         _root = _compositor.CreateContainerVisual();
         _target.Root = _root;
 
-        // Shadow: a LayerVisual casts it from its content's alpha, i.e. from a filled rounded rectangle.
-        _shadowGeometry = _compositor.CreateRoundedRectangleGeometry();
-        _shadowFill = _compositor.CreateColorBrush(Color.FromArgb(0xFF, 0, 0, 0));
-        var fill = _compositor.CreateSpriteShape(_shadowGeometry);
-        fill.FillBrush = _shadowFill;
-        _shadowShape = _compositor.CreateShapeVisual();
-        _shadowShape.Shapes.Add(fill);
-        _shadow = _compositor.CreateDropShadow();
-        _shadow.Color = Color.FromArgb(0xFF, 0, 0, 0);
-        // Cast from the drawn shape's alpha; the default would cast from the layer's whole rectangle.
-        _shadow.SourcePolicy = CompositionDropShadowSourcePolicy.InheritFromVisualContent;
-        _shadowLayer = _compositor.CreateLayerVisual();
-        _shadowLayer.Children.InsertAtTop(_shadowShape);
-        _shadowLayer.Shadow = _shadow;
-        _root.Children.InsertAtTop(_shadowLayer);
-
-        // Card: backdrop + tint, clipped to the rounded rectangle.
+        // Card: backdrop + tint, each clipped to the rounded rectangle itself, not only through the container:
+        // with the clip on the container alone, the host backdrop showed square corners now and then while
+        // the window was dragged. (A mask brush would be sturdier, but it refuses the host backdrop as source.)
         _clipGeometry = _compositor.CreateRoundedRectangleGeometry();
         _card = _compositor.CreateContainerVisual();
         _card.Clip = _compositor.CreateGeometricClip(_clipGeometry);
         _backdrop = _compositor.CreateSpriteVisual();
         _backdrop.Brush = _compositor.CreateHostBackdropBrush();
         _backdrop.RelativeSizeAdjustment = Vector2.One;
+        _backdrop.Clip = _compositor.CreateGeometricClip(_clipGeometry);
         _tintBrush = _compositor.CreateColorBrush();
         _tint = _compositor.CreateSpriteVisual();
         _tint.Brush = _tintBrush;
+        _tint.Clip = _compositor.CreateGeometricClip(_clipGeometry);
         _tint.RelativeSizeAdjustment = Vector2.One;
         _card.Children.InsertAtTop(_backdrop);
         _card.Children.InsertAtTop(_tint);
@@ -97,24 +83,11 @@ internal sealed class AcrylicLayer
 
         _root.Size = new Vector2(width, height);
 
-        // A LayerVisual clips everything, its shadow included, to its own bounds: give it the whole window
-        // (the padding is there for the shadow) and draw the shape at the card's spot inside it.
-        _shadowLayer.Offset = Vector3.Zero;
-        _shadowLayer.Size = new Vector2(width, height);
-        _shadowShape.Offset = offset;
-        _shadowShape.Size = size;
-        // Inset a little so the shadow never peeks through the anti-aliased corners.
-        _shadowGeometry.Offset = new Vector2(1, 1);
-        _shadowGeometry.Size = size - new Vector2(2, 2);
-        _shadowGeometry.CornerRadius = new Vector2(corner);
-        // Blur plus offset must stay within the padding, or the window edge cuts the shadow off.
-        _shadow.BlurRadius = (float)(32 * scale);
-        _shadow.Offset = new Vector3(0, (float)(4 * scale), 0);
-
         _card.Offset = offset;
         _card.Size = size;
         _clipGeometry.Size = size;
         _clipGeometry.CornerRadius = new Vector2(corner);
+
 
         var stroke = (float)Math.Max(1, Math.Round(scale));
         _borderVisual.Offset = offset;
@@ -128,35 +101,22 @@ internal sealed class AcrylicLayer
     /// <param name="dark">Windows app mode.</param>
     /// <param name="translucent">"Transparency effects" is on; when off the card is solid, like system flyouts.</param>
     /// <param name="tintOpacity">How solid the tint over the blur is, 0–100 %.</param>
-    /// <param name="shadowOpacity">Shadow darkness, 0–100 %.</param>
-    public void ApplyTheme(bool dark, bool translucent, int tintOpacity, int shadowOpacity)
+    public void ApplyTheme(bool dark, bool translucent, int tintOpacity)
     {
         var tint = dark ? Color.FromArgb(0, 0x2C, 0x2C, 0x2C) : Color.FromArgb(0, 0xF6, 0xF6, 0xF6);
         tint.A = translucent ? (byte)Math.Round(Math.Clamp(tintOpacity, 0, 100) * 2.55) : (byte)0xFF;
         _tintBrush.Color = tint;
         _backdrop.IsVisible = translucent;
         _borderBrush.Color = dark ? Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1C, 0x00, 0x00, 0x00);
-        // DropShadow.Opacity is ignored for a shadow cast by a LayerVisual (it came out all or nothing),
-        // so the strength goes on the layer itself; the shape inside is hidden under the card anyway.
-        _shadow.Opacity = 1;
-        _shadowLayer.Opacity = Math.Clamp(shadowOpacity, 0, 100) / 100f;
-        _shadowLayer.IsVisible = shadowOpacity > 0;
     }
 
-    /// <summary>Windows 11 flyout entrance: fade in while sliding up a few pixels.</summary>
-    public void AnimateIn(double scale)
+    /// <summary>Entrance: a short fade in. (No slide: the window region that rounds the card stays put.)</summary>
+    public void AnimateIn()
     {
         var fade = _compositor.CreateScalarKeyFrameAnimation();
         fade.InsertKeyFrame(0, 0);
         fade.InsertKeyFrame(1, 1);
         fade.Duration = TimeSpan.FromMilliseconds(TranslationPopup.AnimationMs);
         _root.StartAnimation("Opacity", fade);
-
-        var ease = _compositor.CreateCubicBezierEasingFunction(new Vector2(0, 0), new Vector2(0, 1));
-        var slide = _compositor.CreateVector3KeyFrameAnimation();
-        slide.InsertKeyFrame(0, new Vector3(0, (float)(TranslationPopup.SlideDip * scale), 0));
-        slide.InsertKeyFrame(1, Vector3.Zero, ease);
-        slide.Duration = TimeSpan.FromMilliseconds(TranslationPopup.AnimationMs * 2);
-        _root.StartAnimation("Offset", slide);
     }
 }
