@@ -64,6 +64,7 @@ internal sealed class TrayIcon : IDisposable
     {
         var app = App.Instance;
         _menu.Items.Add(new MenuItem { Header = "Select text and press Ctrl+C twice", IsEnabled = false });
+        _menu.Items.Add(new MenuItem { Header = "Enter in the popup replaces the text with it", IsEnabled = false });
         _menu.Items.Add(new Separator());
 
         // Rules: the language Google detects decides the language to translate into. The popup's own
@@ -74,6 +75,19 @@ internal sealed class TrayIcon : IDisposable
         rules.Items.Add(new Separator());
         rules.Items.Add(RuleItem(null, "Other languages", app.Settings.OtherTarget));
         _menu.Items.Add(rules);
+
+        var fixLayout = new MenuItem
+        {
+            Header = "Fix wrong keyboard layout (ghbdtn → привет)",
+            IsCheckable = true,
+            IsChecked = app.Settings.FixLayout,
+        };
+        fixLayout.Click += (_, _) =>
+        {
+            app.Settings.FixLayout = fixLayout.IsChecked;
+            app.Settings.Save();
+        };
+        _menu.Items.Add(fixLayout);
         _menu.Items.Add(new Separator());
 
         var look = new MenuItem { Header = "Popup appearance" };

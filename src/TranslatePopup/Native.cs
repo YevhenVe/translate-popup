@@ -171,6 +171,54 @@ internal static class Native
 
     public static bool IsDown(int vKey) => (GetAsyncKeyState(vKey) & 0x8000) != 0;
 
+    // Typing keys into the app in front
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MOUSEINPUT
+    {
+        public int dx, dy;
+        public uint mouseData, dwFlags, time;
+        public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KEYBDINPUT
+    {
+        public ushort wVk, wScan;
+        public uint dwFlags, time;
+        public IntPtr dwExtraInfo;
+    }
+
+    /// <summary>The union is as large as its largest member (MOUSEINPUT), which SendInput checks.</summary>
+    [StructLayout(LayoutKind.Explicit)]
+    private struct InputUnion
+    {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct INPUT
+    {
+        public uint type;
+        public InputUnion u;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint count, INPUT[] inputs, int size);
+
+    /// <summary>Presses Ctrl+V in whatever app is in front.</summary>
+    public static void SendCtrlV()
+    {
+        static INPUT Key(ushort vk, bool up) => new()
+        {
+            type = 1, // INPUT_KEYBOARD
+            u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, dwFlags = up ? 2u /* KEYEVENTF_KEYUP */ : 0 } },
+        };
+        var inputs = new[] { Key(0x11, false), Key(0x56, false), Key(0x56, true), Key(0x11, true) };
+        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+    }
+
     // Windows.UI.Composition needs a DispatcherQueue on the UI thread.
 
     [StructLayout(LayoutKind.Sequential)]

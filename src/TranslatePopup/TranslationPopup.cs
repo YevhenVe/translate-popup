@@ -374,6 +374,19 @@ internal sealed class TranslationPopup
         SetContent(from, to, text, muted: false);
     }
 
+    /// <summary>
+    /// Text typed in the wrong layout, shown fixed: "Typed in EN layout → RU ⌄". The language menu then
+    /// translates the fixed text.
+    /// </summary>
+    public void ShowLayoutFix(POINT anchor, LayoutFix fix)
+    {
+        _preview = false;
+        _anchor = anchor;
+        _copyText = fix.Text;
+        _copyButton.Visibility = Visibility.Visible;
+        SetContent(fix.Language, fix.Language, fix.Text, muted: false, $"Typed in {Languages.Short(fix.TypedIn)} layout");
+    }
+
     public void ShowError(string? target, string message)
     {
         _copyText = "";
@@ -412,13 +425,14 @@ internal sealed class TranslationPopup
         Place();
     }
 
-    private void SetContent(string? from, string? to, string text, bool muted)
+    /// <param name="sourceText">The header's left side, instead of the detected language.</param>
+    private void SetContent(string? from, string? to, string text, bool muted, string? sourceText = null)
     {
         _fitChecks = 0;
         App.Instance.ApplyPopupTheme(this);
         _from = from;
         _to = to;
-        _sourceLabel.Text = from is null ? "Detect language" : $"{Languages.Name(from)} (detected)";
+        _sourceLabel.Text = sourceText ?? (from is null ? "Detect language" : $"{Languages.Name(from)} (detected)");
         _targetLabel.Text = to is null ? "…" : Languages.Short(to);
         _languageMenu?.SetCurrentValue(ContextMenu.IsOpenProperty, false);
         _text.Text = text;
@@ -674,6 +688,12 @@ internal sealed class TranslationPopup
         const uint hide = SWP_HIDEWINDOW | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
         SetWindowsPos(Windows, IntPtr.Zero, 0, 0, 0, 0, hide);
     }
+
+    /// <summary>
+    /// What Enter would paste over the selection: the translation (or fixed text) on screen. Null while
+    /// translating, on an error, in the settings preview, or when the popup itself has focus (Enter is its own then).
+    /// </summary>
+    public string? ReplacementText => IsOpen && !_preview && !HasFocus && _copyText.Length > 0 ? _copyText : null;
 
     private void CopyTranslation()
     {

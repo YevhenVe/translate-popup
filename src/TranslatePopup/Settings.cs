@@ -31,6 +31,9 @@ public sealed class Settings
         return Targets.TryGetValue(code, out var target) ? target : OtherTarget;
     }
 
+    /// <summary>Show text typed in the wrong keyboard layout fixed ("ghbdtn" → "привет") instead of translating it.</summary>
+    public bool FixLayout { get; set; } = true;
+
     public const int MinTintOpacity = 0, MaxTintOpacity = 100;
     public const int MinFontSize = 11, MaxFontSize = 24;
     public const int MinShadowOpacity = 0, MaxShadowOpacity = 100;

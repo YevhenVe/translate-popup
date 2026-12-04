@@ -52,6 +52,26 @@ public partial class App : Application
             return;
         }
 
+        // Dev: --fix-layout <out-file> <in-file> writes the keyboard layouts and spell checkers found, and the fix
+        // for each line of the input file.
+        if (e.Args is ["--fix-layout", var fixFile, var samplesFile])
+        {
+            string report;
+            try
+            {
+                report = string.Join("\n", System.IO.File.ReadAllLines(samplesFile)
+                    .Where(t => t.Length > 0)
+                    .Select(t => $"[{t}]\n{LayoutFixer.Report(t)}"));
+            }
+            catch (Exception ex)
+            {
+                report = $"FAIL {ex}";
+            }
+            System.IO.File.WriteAllText(fixFile, report);
+            Shutdown();
+            return;
+        }
+
         // Dev: --translate <out-file> <text> writes the translation (or the error) and how long it took.
         if (e.Args is ["--translate", var outFile, .. var words])
         {
@@ -93,6 +113,13 @@ public partial class App : Application
             if (_popup is not { IsOpen: true })
                 return false;
             Dispatcher.BeginInvoke(_popup.Hide);
+            return true;
+        };
+        _keyboard.Enter = () =>
+        {
+            if (_popup?.ReplacementText is not { } replacement)
+                return false;
+            Dispatcher.BeginInvoke(() => ReplaceSelection(replacement));
             return true;
         };
         _popup.TargetChosen += OnTargetChosen;
@@ -145,7 +172,7 @@ public partial class App : Application
         {
             var text = rest.Length > 0 ? string.Join(" ", rest) : "The quick brown fox jumps over the lazy dog. Double Ctrl+C shows this popup.";
             Native.GetCursorPos(out var anchor);
-            _ = TranslateAndShowAsync(text, anchor);
+            _ = ShowAsync(text, anchor);
         }
     }
 
@@ -162,8 +189,59 @@ public partial class App : Application
             await Task.Delay(120);
             var text = await ReadClipboardAsync();
             if (!string.IsNullOrWhiteSpace(text))
-                await TranslateAndShowAsync(text.Trim(), anchor);
+                await ShowAsync(text.Trim(), anchor);
         });
+    }
+
+    /// <summary>
+    /// Enter while the popup shows a result: paste it over the text that was copied. The popup never takes
+    /// focus, so that text is still selected in the app in front. The result stays on the clipboard.
+    /// </summary>
+    private async void ReplaceSelection(string text)
+    {
+        _pending?.Cancel();
+        _popup?.Hide();
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            try
+            {
+                Clipboard.SetText(text);
+                break;
+            }
+            catch (Exception)
+            {
+                if (attempt == 9)
+                    return; // the clipboard stayed locked: better no paste than pasting the old text
+                await Task.Delay(40);
+            }
+        }
+        Native.SendCtrlV();
+    }
+
+    /// <summary>Text typed in the wrong keyboard layout is shown fixed; anything else is translated.</summary>
+    private async Task ShowAsync(string text, Native.POINT anchor)
+    {
+        LayoutFix? fix = null;
+        if (Settings.FixLayout)
+        {
+            try
+            {
+                fix = LayoutFixer.TryFix(text);
+            }
+            catch (Exception)
+            {
+                // Never let the fixer stand in the way of a translation.
+            }
+        }
+        if (fix is null || _popup is null)
+        {
+            await TranslateAndShowAsync(text, anchor);
+            return;
+        }
+        _pending?.Cancel(); // a translation still on its way would replace the fix
+        _lastText = fix.Text; // the language menu translates the fixed text
+        _lastAnchor = anchor;
+        _popup.ShowLayoutFix(anchor, fix);
     }
 
     private static async Task<string?> ReadClipboardAsync()

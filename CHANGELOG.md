@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.1 — 2026-12-04
+
+### Added
+- **Enter replaces the text.** While the popup shows a translation (or fixed layout), a plain Enter pastes it
+  over the text that was copied, in the app it came from; the popup closes. The result stays on the clipboard.
+  Enter goes to the app as usual while the popup is translating, shows an error, or has been clicked into.
+
+## 0.2.0 — 2026-12-04
+
+### Added
+- **Wrong keyboard layout fix.** Text typed with the wrong layout on ("ghbdtn" → "привет", "руддщ" → "hello")
+  now shows up fixed in the popup on the same double Ctrl+C, instead of being sent to Google. The keys are read
+  back through the layouts installed in Windows, and the Windows spell checker decides which reading is real
+  words, so normal text is still translated as before. The copy button copies the fixed text; the language
+  menu translates it. A comma or full stop at the end of a word stays as typed ("ghbdtn," → "привет,").
+- Tray menu: **Fix wrong keyboard layout** to turn it off (on by default).
+
 ## 0.1.3 — 2026-11-30
 
 ### Fixed
