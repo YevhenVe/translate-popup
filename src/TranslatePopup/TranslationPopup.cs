@@ -28,6 +28,7 @@ internal sealed class TranslationPopup
     private static readonly FontFamily TextFont = new("Segoe UI Variable Text, Segoe UI");
     private static readonly FontFamily IconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
     private const string CopyGlyph = "", CheckGlyph = "", ArrowGlyph = "\uE72A", ChevronGlyph = "\uE70D";
+    private const string CloseGlyph = "";
     public const double MaxCardHeight = 640; // DIP; longer translations scroll
 
     private readonly HwndSource _backdrop; // acrylic only
@@ -52,6 +53,8 @@ internal sealed class TranslationPopup
     private POINT _anchor;
     private RECT _card;
     private MouseDownHook? _mouseHook;
+    private readonly TextBlock _closeIcon;
+    private bool _replaceArmed; // Enter may paste the result over the selection it was made from
     private string _copyText = "";
     private bool _dragging, _moved, _preview;
     private int _fitChecks;
@@ -146,7 +149,36 @@ internal sealed class TranslationPopup
             VerticalAlignment = VerticalAlignment.Center,
             Children = { _sourceLabel, _arrow, _targetButton },
         });
-        header.Children.Add(_copyButton);
+        // Clicks elsewhere leave the popup open: it closes with Esc or this button.
+        var closeButton = new Border
+        {
+            Width = 30,
+            Height = 30,
+            CornerRadius = new CornerRadius(6),
+            Background = Brushes.Transparent,
+            Child = _closeIcon = new TextBlock
+            {
+                FontFamily = IconFont,
+                FontSize = 10,
+                Text = CloseGlyph,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+            ToolTip = "Close (Esc)",
+            Cursor = Cursors.Hand,
+        };
+        closeButton.MouseEnter += (_, _) => closeButton.Background = _hoverBrush;
+        closeButton.MouseLeave += (_, _) => closeButton.Background = Brushes.Transparent;
+        closeButton.MouseLeftButtonDown += (_, e) => e.Handled = true; // a click here closes, it doesn't drag
+        closeButton.MouseLeftButtonUp += (_, _) => Hide();
+        _copyButton.HorizontalAlignment = HorizontalAlignment.Left;
+        header.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(12, 0, 0, 0),
+            Children = { _copyButton, closeButton },
+        });
 
         // A read-only TextBox so the translation can be selected and copied (Ctrl+C, Ctrl+A, right-click menu).
         _text = new TextBox
@@ -172,7 +204,7 @@ internal sealed class TranslationPopup
             Padding = new Thickness(2, 0, 4, 0),
             Visibility = Visibility.Hidden,
         };
-        var textHost = new Grid
+        var textHost = new SizedByFirstChild
         {
             MaxWidth = TextWidth,
             Margin = new Thickness(-2, 0, 4, 0), // undo the TextBox's inset so the text lines up with the label
@@ -458,6 +490,7 @@ internal sealed class TranslationPopup
         _targetLabel.Foreground = _textBrush;
         _chevron.Foreground = _mutedBrush;
         _copyIcon.Foreground = _mutedBrush;
+        _closeIcon.Foreground = _mutedBrush;
         _acrylic.ApplyTheme(dark, translucent, tintOpacity);
         _shadowEffect.Opacity = Math.Clamp(shadowOpacity, 0, 100) / 100.0;
         _shadowHost.Visibility = shadowOpacity > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -536,6 +569,33 @@ internal sealed class TranslationPopup
         var region = CreateRoundRectRgn(pad - 1, pad - 1, width - pad + 2, height - pad + 2, diameter, diameter);
         if (region != IntPtr.Zero && SetWindowRgn(_backdrop.Handle, region, true) == 0)
             DeleteObject(region); // not taken: still ours
+    }
+
+    /// <summary>
+    /// Takes the size of its first child (the sizer) and lays every child out at that size. In a Grid the
+    /// TextBox had a say too, and its size went stale: lines it had wrapped for an earlier, narrower layout
+    /// ("Translating…") made a two-line translation open at the full 640 DIP.
+    /// </summary>
+    private sealed class SizedByFirstChild : Panel
+    {
+        protected override Size MeasureOverride(Size available)
+        {
+            if (InternalChildren.Count == 0)
+                return default;
+            var sizer = InternalChildren[0];
+            sizer.Measure(available);
+            var size = sizer.DesiredSize;
+            for (var i = 1; i < InternalChildren.Count; i++)
+                InternalChildren[i].Measure(size);
+            return size;
+        }
+
+        protected override Size ArrangeOverride(Size final)
+        {
+            foreach (UIElement child in InternalChildren)
+                child.Arrange(new Rect(final));
+            return final;
+        }
     }
 
     [System.Runtime.InteropServices.DllImport("gdi32.dll")]
@@ -670,10 +730,18 @@ internal sealed class TranslationPopup
         // A click in the language menu is outside the card but belongs to the popup.
         if (_languageMenu is { IsOpen: true })
             return;
+        // A click elsewhere leaves the popup open (Esc or × closes it), but it may have moved the caret or
+        // the selection the popup was made from: Enter is no longer a request to replace that.
         // A click in the text's right-click menu is outside the card but belongs to the popup.
         if (!_card.Contains(point) && _text.ContextMenu is not { IsOpen: true })
-            _source.Dispatcher.BeginInvoke(Hide);
+            _replaceArmed = false;
     }
+
+    /// <summary>Something else was typed: the selection the popup was made from is likely gone.</summary>
+    public void Disarm() => _replaceArmed = false;
+
+    /// <summary>A double Ctrl+C: the text it copied is selected, so Enter may replace it once the result is in.</summary>
+    public void Arm() => _replaceArmed = true;
 
     public void Hide()
     {
@@ -693,7 +761,7 @@ internal sealed class TranslationPopup
     /// What Enter would paste over the selection: the translation (or fixed text) on screen. Null while
     /// translating, on an error, in the settings preview, or when the popup itself has focus (Enter is its own then).
     /// </summary>
-    public string? ReplacementText => IsOpen && !_preview && !HasFocus && _copyText.Length > 0 ? _copyText : null;
+    public string? ReplacementText => IsOpen && _replaceArmed && !_preview && !HasFocus && _copyText.Length > 0 ? _copyText : null;
 
     private void CopyTranslation()
     {

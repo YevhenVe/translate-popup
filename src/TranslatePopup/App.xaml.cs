@@ -115,6 +115,7 @@ public partial class App : Application
             Dispatcher.BeginInvoke(_popup.Hide);
             return true;
         };
+        _keyboard.OtherKey = () => _popup?.Disarm();
         _keyboard.Enter = () =>
         {
             if (_popup?.ReplacementText is not { } replacement)
@@ -221,6 +222,7 @@ public partial class App : Application
     /// <summary>Text typed in the wrong keyboard layout is shown fixed; anything else is translated.</summary>
     private async Task ShowAsync(string text, Native.POINT anchor)
     {
+        _popup?.Arm();
         LayoutFix? fix = null;
         if (Settings.FixLayout)
         {

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.3 — 2026-12-06
+
+### Changed
+- The popup stays open when you click elsewhere; it closes with Esc or the new × button in its header.
+- Enter replaces the copied text only until you click elsewhere or type something else: after that the
+  selection it was made from may be gone, and Enter goes to the app as usual.
+
+## 0.2.2 — 2026-12-06
+
+### Fixed
+- Text with a word Google filters (a slur, say) came back untranslated: Google returns the whole text as it was.
+  Such text is now translated in pieces, so everything around that word is translated.
+- A translation of two or three lines opened the popup at its full height with a scrollbar. The hidden text
+  box kept the size of an earlier, narrower layout ("Translating…") and stretched the card; now only the
+  measuring copy of the text sizes the popup.
+
 ## 0.2.1 — 2026-12-04
 
 ### Added

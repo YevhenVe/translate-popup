@@ -44,15 +44,58 @@ internal static class Translator
     {
         if (text.Length > MaxLength)
             text = text[..MaxLength];
+        Translation result;
         if (target is not null)
-            return await RequestAsync(text, "auto", target, token);
+        {
+            result = await RequestAsync(text, "auto", target, token);
+        }
+        else
+        {
+            // The target depends on the language, which Google reports with the translation. Guess it from the
+            // last text (people mostly copy in one language), and ask again only if the guess was wrong.
+            var first = await RequestAsync(text, "auto", targetFor(_lastDetected), token);
+            _lastDetected = first.From;
+            var wanted = targetFor(first.From);
+            result = wanted == first.To ? first : await RequestAsync(text, first.From, wanted, token);
+        }
 
-        // The target depends on the language, which Google reports with the translation. Guess it from the
-        // last text (people mostly copy in one language), and ask again only if the guess was wrong.
-        var first = await RequestAsync(text, "auto", targetFor(_lastDetected), token);
-        _lastDetected = first.From;
-        var wanted = targetFor(first.From);
-        return wanted == first.To ? first : await RequestAsync(text, first.From, wanted, token);
+        // Google sends a text back untouched when it holds a word it filters (a slur, say): translate it in
+        // pieces then, so everything but that word comes out translated.
+        if (Same(result.Text, text) && Languages.Normalize(result.From) != Languages.Normalize(result.To))
+            result = result with { Text = await PiecewiseAsync(text, result.From, result.To, new[] { MaxPieceRequests }, token) };
+        return result;
+    }
+
+    private const int MaxPieceRequests = 12;
+
+    private static bool Same(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Halves <paramref name="text"/> at the space nearest its middle and translates each half, halving again what comes back untouched.</summary>
+    /// <param name="budget">Requests left, shared by the whole split.</param>
+    private static async Task<string> PiecewiseAsync(string text, string from, string to, int[] budget, CancellationToken token)
+    {
+        var middle = text.Length / 2;
+        var cut = -1;
+        for (var d = 0; d <= middle && cut < 0; d++)
+        {
+            if (middle - d > 0 && char.IsWhiteSpace(text[middle - d]))
+                cut = middle - d;
+            else if (middle + d < text.Length - 1 && char.IsWhiteSpace(text[middle + d]))
+                cut = middle + d;
+        }
+        if (cut < 0)
+            return text; // one word: this is the one Google won't translate
+
+        var halves = new[] { text[..cut], text[(cut + 1)..] };
+        for (var i = 0; i < halves.Length; i++)
+        {
+            if (halves[i].Trim().Length == 0 || budget[0] <= 0)
+                continue;
+            budget[0]--;
+            var piece = await RequestAsync(halves[i], from, to, token);
+            halves[i] = Same(piece.Text, halves[i]) ? await PiecewiseAsync(halves[i], from, to, budget, token) : piece.Text;
+        }
+        return halves[0] + text[cut] + halves[1];
     }
 
     private static string _lastDetected = "en";

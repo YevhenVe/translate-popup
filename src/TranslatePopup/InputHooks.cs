@@ -25,6 +25,9 @@ internal sealed class KeyboardHook : IDisposable
 
     /// <summary>Asked on a plain Enter (no modifiers); return true to swallow it (the result is being pasted).</summary>
     public Func<bool>? Enter;
+
+    /// <summary>Any other key typed (not C, Esc, Enter or a modifier).</summary>
+    public Action? OtherKey;
     private bool _enterSwallowed;
 
     private readonly HookProc _proc; // kept alive: the hook holds only a native pointer to it
@@ -84,6 +87,7 @@ internal sealed class KeyboardHook : IDisposable
             }
             else if (down && !IsModifier(vk))
             {
+                OtherKey?.Invoke();
                 _lastCopy = 0; // something else was typed in between: not a double copy
             }
         }
