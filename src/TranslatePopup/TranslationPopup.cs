@@ -399,11 +399,19 @@ internal sealed class TranslationPopup
         SetContent(null, target, "Translating…", muted: true);
     }
 
-    public void ShowResult(string from, string to, string text)
+    /// <param name="engine">Who translated it, shown in the header instead of the language ("Groq"); null = the language.</param>
+    public void ShowResult(string from, string to, string text, string? engine = null)
     {
         _copyText = text;
         _copyButton.Visibility = Visibility.Visible;
-        SetContent(from, to, text, muted: false);
+        SetContent(from, to, text, muted: false, engine);
+    }
+
+    /// <summary>Changes only the engine note of the translation on show, e.g. when Groq failed.</summary>
+    public void SetEngineNote(string engine)
+    {
+        if (IsOpen)
+            _sourceLabel.Text = engine;
     }
 
     /// <summary>
@@ -416,7 +424,8 @@ internal sealed class TranslationPopup
         _anchor = anchor;
         _copyText = fix.Text;
         _copyButton.Visibility = Visibility.Visible;
-        SetContent(fix.Language, fix.Language, fix.Text, muted: false, $"Typed in {Languages.Short(fix.TypedIn)} layout");
+        SetContent(fix.Language, fix.Language, fix.Text, muted: false, 
+            fix.TypedIn is null ? "Typed in mixed layouts" : $"Typed in {Languages.Short(fix.TypedIn)} layout");
     }
 
     public void ShowError(string? target, string message)

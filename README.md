@@ -8,12 +8,18 @@ popup appears next to the pointer. Acrylic card with 16 px corners, follows ligh
 - The popup header reads `English (detected) → RU ⌄`: click the target to translate the same text into
   RU / UA / SP / EN instead (this popup only).
 - Long translations stop at 640 px high and scroll, with a thin Windows 11-style scrollbar.
-- Close the popup with **Esc** or a click anywhere else. The copy button puts the translation on the clipboard.
+- **Enter** while the popup is open replaces the copied text with the result. The copy button puts it on the clipboard.
+- Close the popup with **Esc** or its × button.
+- Text typed in the wrong keyboard layout is fixed instead of translated, word by word: `ghbdtn` → `привет`,
+  `руддщ vbh` → `hello мир`. Tray menu → **Fix wrong keyboard layout** switches it off.
+- Optional translation by meaning with Groq: tray menu → **Groq** → **Enter API key…** (free key from
+  console.groq.com/keys). Google's translation shows first, Groq's replaces it; the header says which one you see.
 - "Start with Windows" in the tray menu: off, Run key, Startup folder shortcut or Task Scheduler (per user, no admin).
 - Settings: `%AppData%\TranslatePopup\settings.json`.
 
 Translation uses Google's free endpoints that browser extensions use (`client=dict-chrome-ex`, then `client=gtx`):
-no key, unofficial, rate-limited per IP — when one is limited the other is tried.
+no key, unofficial, rate-limited per IP — when one is limited the other is tried. With a Groq key the copied text
+also goes to Groq. The key is kept as plain text in `settings.json`.
 
 ## Build
 

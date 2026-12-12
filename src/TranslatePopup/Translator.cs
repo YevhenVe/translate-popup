@@ -192,4 +192,8 @@ internal static class Translator
     }
 }
 
-internal sealed class TranslateException(string message) : Exception(message);
+/// <param name="retry">Worth trying another model or endpoint (busy, limited), as opposed to a bad key.</param>
+internal sealed class TranslateException(string message, bool retry = false) : Exception(message)
+{
+    public bool Retry { get; } = retry;
+}

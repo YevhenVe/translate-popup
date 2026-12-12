@@ -34,6 +34,15 @@ public sealed class Settings
     /// <summary>Show text typed in the wrong keyboard layout fixed ("ghbdtn" → "привет") instead of translating it.</summary>
     public bool FixLayout { get; set; } = true;
 
+    /// <summary>The user's Groq API key: translations by meaning, shown after Google's quick one. Empty = Google only.</summary>
+    public string? GroqKey { get; set; }
+
+    /// <summary>Use Groq when there is a key; off keeps the key but goes back to Google only.</summary>
+    public bool UseGroq { get; set; } = true;
+
+    [JsonIgnore]
+    public string? ActiveGroqKey => UseGroq && !string.IsNullOrWhiteSpace(GroqKey) ? GroqKey.Trim() : null;
+
     public const int MinTintOpacity = 0, MaxTintOpacity = 100;
     public const int MinFontSize = 11, MaxFontSize = 24;
     public const int MinShadowOpacity = 0, MaxShadowOpacity = 100;

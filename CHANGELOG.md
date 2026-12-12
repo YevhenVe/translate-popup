@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.2 — 2026-12-12
+
+### Changed
+- The keyboard layout fix works word by word when a text mixes layouts: "руддщ vbh" becomes "hello мир".
+  Words that are fine stay as they are ("hello vbh" → "hello мир").
+
+## 0.4.1 — 2026-12-08
+
+### Added
+- Translation by meaning with Groq, using your own free API key. Tray menu → Groq → Enter API key… opens a
+  window with a link to console.groq.com/keys; the key is checked with Groq before it is saved. Google's
+  translation still shows at once (header "Google · waiting for Groq…"); Groq's replaces it when it comes
+  (about a second) and the header then just says "Groq". Groq keeps tense and jargon (redline, MOP, FWA…) where Google breaks the meaning.
+  If Groq is busy or fails, Google's translation stays with the reason in the header, and each failed
+  attempt is noted in %APPDATA%\TranslatePopup\groq.log; if Google fails, Groq's is shown instead.
+
 ## 0.2.3 — 2026-12-06
 
 ### Changed

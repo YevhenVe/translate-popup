@@ -88,6 +88,27 @@ internal sealed class TrayIcon : IDisposable
             app.Settings.Save();
         };
         _menu.Items.Add(fixLayout);
+
+        // Groq: translation by meaning with the user's own API key, after Google's quick one.
+        var hasKey = !string.IsNullOrWhiteSpace(app.Settings.GroqKey);
+        var groq = new MenuItem { Header = "Groq (translation by meaning)" };
+        var useGroq = new MenuItem
+        {
+            Header = hasKey ? "Use Groq after Google" : "Use Groq after Google (enter a key first)",
+            IsCheckable = true,
+            IsChecked = hasKey && app.Settings.UseGroq,
+            IsEnabled = hasKey,
+        };
+        useGroq.Click += (_, _) =>
+        {
+            app.Settings.UseGroq = useGroq.IsChecked;
+            app.Settings.Save();
+        };
+        groq.Items.Add(useGroq);
+        var enterKey = new MenuItem { Header = hasKey ? "Change API key…" : "Enter API key…" };
+        enterKey.Click += (_, _) => KeyWindow.ShowOnce();
+        groq.Items.Add(enterKey);
+        _menu.Items.Add(groq);
         _menu.Items.Add(new Separator());
 
         var look = new MenuItem { Header = "Popup appearance" };

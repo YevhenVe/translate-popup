@@ -5,13 +5,14 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace TranslatePopup;
 
 /// <param name="Text">The text as it was meant to be typed.</param>
-/// <param name="TypedIn">Language of the layout it was typed in by mistake, e.g. "en" for "ghbdtn".</param>
+/// <param name="TypedIn">Language of the layout it was typed in by mistake, e.g. "en" for "ghbdtn"; null = different ones.</param>
 /// <param name="Language">Language of the fixed text, e.g. "ru" for "привет".</param>
-public sealed record LayoutFix(string Text, string TypedIn, string Language);
+public sealed record LayoutFix(string Text, string? TypedIn, string Language);
 
 /// <summary>
 /// Text typed with the wrong keyboard layout on: "ghbdtn" is "привет" typed on the English layout,
@@ -59,7 +60,84 @@ internal static class LayoutFixer
                 }
             }
         }
-        return best;
+        // The whole text in one direction, unless going word by word makes more of it real.
+        return TryFixWords(text, layouts, best?.Text ?? text) ?? best;
+    }
+
+    private const int MaxMixedWords = 100;
+
+    /// <summary>
+    /// Text typed partly in one layout and partly in another: "руддщ vbh" is "hello мир". Each word that is not
+    /// real in any language is fixed on its own, real ones stay. Null when that is no better than <paramref name="rival"/>.
+    /// </summary>
+    private static LayoutFix? TryFixWords(string text, List<KeyboardLayout> installed, string rival)
+    {
+        // Single words are too little to guess by: only languages with a spell checker.
+        var layouts = installed.Where(l => SpellCheck.For(l.Language) is not null).ToList();
+        var pieces = Regex.Split(text, @"(\s+)"); // words at even places, the spaces between them at odd ones
+        var places = Enumerable.Range(0, pieces.Length).Where(i => pieces[i].Any(char.IsLetter)).ToList();
+        if (places.Count is < 2 or > MaxMixedWords)
+            return null;
+
+        bool Real(string piece, string language)
+        {
+            var words = Words(piece);
+            return words.Count > 0 && Recognized(words, language) == words.Count;
+        }
+        bool Known(string piece) => layouts.Any(l => Real(piece, l.Language));
+
+        // Only between alphabets: Russian ↔ Ukrainian or English ↔ Spanish differ too little to tell by one word.
+        var readings = places.ToDictionary(i => i, i => (
+            from source in layouts
+            where pieces[i].Where(char.IsLetter).All(source.Keys.ContainsKey)
+            from target in layouts
+            where CyrillicLanguages.Contains(source.Language) != CyrillicLanguages.Contains(target.Language)
+            let converted = Convert(pieces[i], source, target)
+            where converted is not null
+            let kept = KeepPunctuation(pieces[i], converted, target.Language)
+            where Real(kept, target.Language)
+            select new LayoutFix(kept, source.Language, target.Language)).ToList());
+        // Russian and Ukrainian can both read a word: the language that reads more of the text goes first.
+        var reads = readings.Values.SelectMany(r => r.Select(f => f.Language).Distinct())
+            .GroupBy(l => l).ToDictionary(g => g.Key, g => g.Count());
+
+        var known = places.Where(i => Known(pieces[i])).ToHashSet();
+        var fixes = new Dictionary<int, LayoutFix>();
+        foreach (var i in places)
+        {
+            if (!known.Contains(i) && readings[i].MaxBy(f => reads[f.Language]) is { } fix)
+                fixes[i] = fix;
+        }
+        // Something like "jr" or "vs" in a normal text is no proof: it takes longer words, and not just one in many.
+        var proof = fixes.Keys.Count(i => pieces[i].Count(char.IsLetter) >= 3);
+        if (proof == 0 || proof * 4 < places.Count)
+            return null;
+
+        // One or two letters can be real both ways ("z" is "я"): they go along with a fixed word next to them.
+        for (var n = 0; n < places.Count; n++)
+        {
+            var i = places[n];
+            if (!known.Contains(i) || pieces[i].Count(char.IsLetter) > 2)
+                continue;
+            foreach (var m in new[] { n + 1, n - 1 })
+            {
+                if (m >= 0 && m < places.Count && fixes.TryGetValue(places[m], out var near)
+                    && readings[i].Find(f => f.TypedIn == near.TypedIn && f.Language == near.Language) is { } along)
+                {
+                    fixes[i] = along;
+                    break;
+                }
+            }
+        }
+
+        var rivalKnown = Regex.Split(rival, @"\s+").Count(Known);
+        foreach (var (i, fix) in fixes)
+            pieces[i] = fix.Text;
+        if (places.Count(i => Known(pieces[i])) <= rivalKnown)
+            return null;
+        var typedIn = fixes.Values.Select(f => f.TypedIn).Distinct().ToList();
+        var language = fixes.Values.GroupBy(f => f.Language).MaxBy(g => g.Count())!.Key;
+        return new LayoutFix(string.Concat(pieces), typedIn.Count == 1 ? typedIn[0] : null, language);
     }
 
     private static string? Convert(string text, KeyboardLayout from, KeyboardLayout to)
@@ -165,7 +243,7 @@ internal static class LayoutFixer
         foreach (var layout in KeyboardLayout.Installed())
             lines.Add($"layout {layout.Culture} ({layout.Keys.Count} chars), spell checker: {SpellCheck.For(layout.Language)?.Tag ?? "none"}");
         var fix = TryFix(text);
-        lines.Add(fix is null ? "no fix" : $"fix {fix.TypedIn} -> {fix.Language}: {fix.Text}");
+        lines.Add(fix is null ? "no fix" : $"fix {fix.TypedIn ?? "mixed"} -> {fix.Language}: {fix.Text}");
         return string.Join("\n", lines);
     }
 }

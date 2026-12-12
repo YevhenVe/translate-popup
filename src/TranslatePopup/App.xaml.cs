@@ -82,8 +82,18 @@ public partial class App : Application
                 // Off the UI thread: blocking it while the request's continuations need it would deadlock.
                 var input = string.Join(" ", words).Replace("\\n", "\n");
                 var rules = Settings.Load();
-                var r = Task.Run(() => Translator.TranslateAsync(input, null, rules.TargetFor, CancellationToken.None))
-                    .GetAwaiter().GetResult();
+                // TP_GROQ_KEY set: Groq after Google, to try it without touching the settings.
+                var key = Environment.GetEnvironmentVariable("TP_GROQ_KEY");
+                // Like the popup: Google first, then Groq into the language Google picked.
+                var r = Task.Run(async () =>
+                {
+                    var google = await Translator.TranslateAsync(input, null, rules.TargetFor, CancellationToken.None);
+                    if (key is not { Length: > 0 })
+                        return google;
+                    var googleMs = watch.ElapsedMilliseconds;
+                    var better = await Groq.TranslateAsync(key, input, google.From, google.To, rules.TargetFor, CancellationToken.None);
+                    return better with { Text = $"(Google {googleMs} ms)\n{better.Text}" };
+                }).GetAwaiter().GetResult();
                 report = $"OK {watch.ElapsedMilliseconds} ms, {r.From}->{r.To}\n{r.Text}";
             }
             catch (Exception ex)
@@ -269,25 +279,70 @@ public partial class App : Application
             return;
         _pending?.Cancel();
         var cts = _pending = new CancellationTokenSource();
+        using var loadingCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
         _lastText = text;
         _lastAnchor = anchor;
 
         // Most translations take ~200 ms: only show "translating…" if this one is slower, to avoid a flash.
-        var loading = Task.Delay(250, cts.Token).ContinueWith(t =>
+        var loading = Task.Delay(250, loadingCts.Token).ContinueWith(t =>
         {
             if (!t.IsCanceled)
                 _popup.ShowLoading(anchor, target);
         }, TaskScheduler.FromCurrentSynchronizationContext());
 
+        var key = Settings.ActiveGroqKey;
         try
         {
-            var result = await Translator.TranslateAsync(text, target, Settings.TargetFor, cts.Token);
+            // Google first: it answers in a blink. With a Groq key, its translation by meaning replaces
+            // Google's when it comes (and stands in for Google when Google fails).
+            Translation? google = null;
+            Exception? googleError = null;
+            try
+            {
+                google = await Translator.TranslateAsync(text, target, Settings.TargetFor, cts.Token);
+            }
+            catch (Exception ex) when (key is not null && !cts.IsCancellationRequested)
+            {
+                googleError = ex;
+            }
             if (cts.IsCancellationRequested)
                 return;
-            cts.Cancel(); // drop the pending "translating…"
+
+            var groq = key is not null && (google is null || Languages.Normalize(google.From) != Languages.Normalize(google.To));
+            if (google is not null)
+            {
+                loadingCts.Cancel(); // drop the pending "translating…"
+                if (!_popup.IsOpen)
+                    _popup.ShowLoading(anchor, target); // positions the popup at the anchor
+                _popup.ShowResult(google.From, google.To, google.Text, groq ? "Google · waiting for Groq…" : null);
+            }
+            if (!groq)
+                return;
+
+            Translation better;
+            try
+            {
+                better = await Groq.TranslateAsync(key!, text, google?.From, google?.To ?? target, Settings.TargetFor, cts.Token);
+            }
+            catch (Exception ex) when (!cts.IsCancellationRequested)
+            {
+                if (google is null)
+                    throw googleError ?? ex;
+                _popup.SetEngineNote(ex is TranslateException t ? $"Google · {t.Message}" : $"Google · Groq: {ex.GetType().Name}");
+                return;
+            }
+            if (cts.IsCancellationRequested)
+                return;
+            loadingCts.Cancel();
+            if (google is not null && (!_popup.IsOpen || _popup.HasFocus))
+            {
+                // Closed in the meantime, or the user is editing Google's translation: leave it be.
+                _popup.SetEngineNote("Google");
+                return;
+            }
             if (!_popup.IsOpen)
-                _popup.ShowLoading(anchor, target); // positions the popup at the anchor
-            _popup.ShowResult(result.From, result.To, result.Text);
+                _popup.ShowLoading(anchor, target);
+            _popup.ShowResult(better.From, better.To, better.Text, "Groq");
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
@@ -295,7 +350,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            cts.Cancel();
+            loadingCts.Cancel();
             if (!_popup.IsOpen)
                 _popup.ShowLoading(anchor, target);
             var message = ex switch

@@ -120,7 +120,7 @@ public sealed class AboutWindow : Window
         return block;
     }
 
-    private static Hyperlink Link(string text, string url)
+    internal static Hyperlink Link(string text, string url)
     {
         var link = new Hyperlink(new Run(text)) { NavigateUri = new Uri(url), Foreground = new SolidColorBrush(Color.FromRgb(0x4C, 0x9A, 0xFF)), TextDecorations = null };
         link.MouseEnter += (_, _) => link.TextDecorations = TextDecorations.Underline;
