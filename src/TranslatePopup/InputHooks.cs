@@ -12,7 +12,7 @@ namespace TranslatePopup;
 internal sealed class KeyboardHook : IDisposable
 {
     private const int VK_C = 0x43, VK_ESCAPE = 0x1B, VK_CONTROL = 0x11, VK_MENU = 0x12, VK_LWIN = 0x5B, VK_RWIN = 0x5C;
-    private const int VK_RETURN = 0x0D;
+    private const int VK_RETURN = 0x0D, VK_TAB = 0x09;
     private const int VK_SHIFT = 0x10,VK_LSHIFT = 0xA0, VK_RCONTROL = 0xA3, VK_RMENU = 0xA5;
 
     /// <summary>Longest gap between the two copies, in ms. DeepL uses about the same.</summary>
@@ -26,9 +26,12 @@ internal sealed class KeyboardHook : IDisposable
     /// <summary>Asked on a plain Enter (no modifiers); return true to swallow it (the result is being pasted).</summary>
     public Func<bool>? Enter;
 
-    /// <summary>Any other key typed (not C, Esc, Enter or a modifier).</summary>
+    /// <summary>Asked on a plain Tab; return true to swallow it (the popup switched tabs).</summary>
+    public Func<bool>? Tab;
+
+    /// <summary>Any other key typed (not C, Esc, Enter, Tab or a modifier).</summary>
     public Action? OtherKey;
-    private bool _enterSwallowed;
+    private bool _enterSwallowed, _tabSwallowed;
 
     private readonly HookProc _proc; // kept alive: the hook holds only a native pointer to it
     private readonly IntPtr _hook;
@@ -84,6 +87,23 @@ internal sealed class KeyboardHook : IDisposable
                     _enterSwallowed = false; // its key-up too, so the app sees no half of it
                     return new IntPtr(1);
                 }
+            }
+            else if (vk == VK_TAB && (down || up))
+            {
+                _lastCopy = 0;
+                if (down && !IsDown(VK_CONTROL) && !IsDown(VK_MENU) && !IsDown(VK_SHIFT) && !IsDown(VK_LWIN) && !IsDown(VK_RWIN)
+                    && Tab?.Invoke() == true)
+                {
+                    _tabSwallowed = true;
+                    return new IntPtr(1);
+                }
+                if (up && _tabSwallowed)
+                {
+                    _tabSwallowed = false;
+                    return new IntPtr(1);
+                }
+                if (down)
+                    OtherKey?.Invoke(); // a Tab the popup didn't take moves on in the app: the selection may be gone
             }
             else if (down && !IsModifier(vk))
             {

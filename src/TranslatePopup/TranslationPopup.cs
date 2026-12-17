@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -38,6 +39,9 @@ internal sealed class TranslationPopup
     private readonly Grid _shadowHost; // the card's shadow, cut out where the card is
     private readonly System.Windows.Media.Effects.DropShadowEffect _shadowEffect;
     private readonly TextBlock _sourceLabel, _arrow, _targetLabel, _chevron;
+    private readonly Border _translateTab, _checkTab; // "Translate | Check" in the header
+    private readonly TextBlock _translateTabText, _checkTabText;
+    private readonly TextBlock _notes; // under the checked text: what was changed and why
     private readonly Border _targetButton;
     private readonly Border _cardBorder;
     private ContextMenu? _languageMenu;
@@ -68,6 +72,12 @@ internal sealed class TranslationPopup
 
     /// <summary>A language was picked in the popup's menu: translate the same text into it.</summary>
     public event Action<string>? TargetChosen;
+
+    /// <summary>On show: the English check (true) or the translation (false).</summary>
+    public bool CheckMode { get; private set; }
+
+    /// <summary>A tab was picked (click or Tab): true = check the text, false = translate it.</summary>
+    public event Action<bool>? ModeChosen;
 
     public TranslationPopup()
     {
@@ -141,13 +151,23 @@ internal sealed class TranslationPopup
         _targetButton.MouseLeftButtonDown += (_, e) => e.Handled = true; // a click here opens the menu, it doesn't drag
         _targetButton.MouseLeftButtonUp += (_, _) => OpenLanguageMenu();
 
+        // "Translate | Check": the same copied text translated, or (English) checked and smoothed out.
+        // Tab switches between them while the popup is up.
+        (_translateTab, _translateTabText) = Tab("Translate", "Translate the text (Tab switches)", false);
+        (_checkTab, _checkTabText) = Tab("Check", "Check and improve English text (Tab switches)", true);
         var header = new Grid { Margin = new Thickness(0, 0, 0, 2) };
         header.Children.Add(new StackPanel
         {
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
-            Children = { _sourceLabel, _arrow, _targetButton },
+            Children =
+            {
+                _translateTab,
+                _checkTab,
+                new Border { Width = 10 },
+                _sourceLabel, _arrow, _targetButton,
+            },
         });
         // Clicks elsewhere leave the popup open: it closes with Esc or this button.
         var closeButton = new Border
@@ -219,9 +239,29 @@ internal sealed class TranslationPopup
             _scroll!.ScrollToVerticalOffset(_scroll.VerticalOffset - e.Delta / 3.0);
             e.Handled = true;
         };
+        _notes = new TextBlock
+        {
+            FontFamily = TextFont,
+            FontSize = 12.5,
+            LineHeight = 18,
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = TextWidth,
+            Margin = new Thickness(0, 10, 4, 0),
+            Visibility = Visibility.Collapsed,
+        };
+        // Tab in the popup itself (it has focus once its text was clicked) switches too.
+        _text.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Tab && Keyboard.Modifiers == ModifierKeys.None && CanSwitch)
+            {
+                ModeChosen?.Invoke(!CheckMode);
+                e.Handled = true;
+            }
+        };
         _scroll = new ScrollViewer
         {
-            Content = textHost,
+            Content = new StackPanel { Children = { textHost, _notes } },
             Style = (Style)Application.Current.FindResource("PopupScroll"), // thin Windows 11-style bar (Menus.xaml)
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -393,6 +433,7 @@ internal sealed class TranslationPopup
     public void ShowLoading(POINT anchor, string? target)
     {
         _preview = false;
+        CheckMode = false;
         _anchor = anchor;
         _copyText = "";
         _copyButton.Visibility = Visibility.Hidden;
@@ -402,6 +443,7 @@ internal sealed class TranslationPopup
     /// <param name="engine">Who translated it, shown in the header instead of the language ("Groq"); null = the language.</param>
     public void ShowResult(string from, string to, string text, string? engine = null)
     {
+        CheckMode = false;
         _copyText = text;
         _copyButton.Visibility = Visibility.Visible;
         SetContent(from, to, text, muted: false, engine);
@@ -421,6 +463,7 @@ internal sealed class TranslationPopup
     public void ShowLayoutFix(POINT anchor, LayoutFix fix)
     {
         _preview = false;
+        CheckMode = false;
         _anchor = anchor;
         _copyText = fix.Text;
         _copyButton.Visibility = Visibility.Visible;
@@ -430,10 +473,50 @@ internal sealed class TranslationPopup
 
     public void ShowError(string? target, string message)
     {
+        CheckMode = false;
         _copyText = "";
         _copyButton.Visibility = Visibility.Hidden;
         SetContent(null, target, message, muted: true);
     }
+
+    /// <summary>Opens (or refreshes) the popup on the Check tab with a "checking…" line.</summary>
+    public void ShowCheckLoading(POINT anchor)
+    {
+        _preview = false;
+        _anchor = anchor;
+        CheckMode = true;
+        _copyText = "";
+        _copyButton.Visibility = Visibility.Hidden;
+        SetContent(null, null, "Checking…", muted: true, "Groq…");
+    }
+
+    /// <summary>The checked text (what Enter and the copy button take) and the notes on what changed.</summary>
+    public void ShowCheck(TextCheck check)
+    {
+        CheckMode = true;
+        _copyText = check.Text;
+        _copyButton.Visibility = Visibility.Visible;
+        var notes = check.Notes.Count > 0 ? string.Join("\n", check.Notes.Select(n => "• " + n))
+            : check.Changed ? "Small wording changes, no errors." : "Looks good: nothing to fix.";
+        SetContent(null, null, check.Text, muted: false, "Groq", notes);
+    }
+
+    public void ShowCheckError(string message)
+    {
+        CheckMode = true;
+        _copyText = "";
+        _copyButton.Visibility = Visibility.Hidden;
+        SetContent(null, null, message, muted: true, "Check");
+    }
+
+    /// <summary>Whether Tab switches the tabs now: a real popup, not the settings preview, with text to work on.</summary>
+    public bool CanSwitch => IsOpen && !_preview;
+
+    /// <summary>
+    /// Tab pressed in another app: switch only right after the double Ctrl+C (the same rule as Enter), so Tab
+    /// in a form filled in later, with the popup still up, isn't taken.
+    /// </summary>
+    public bool CanSwitchByTab => CanSwitch && _replaceArmed && !HasFocus;
 
     /// <summary>
     /// A sample popup for the settings sliders. Unlike a real one it ignores clicks elsewhere
@@ -450,6 +533,7 @@ internal sealed class TranslationPopup
         }
         _copyText = "";
         _copyButton.Visibility = Visibility.Visible;
+        CheckMode = false;
         SetContent("en", "ru",
             "This is how a translation will look. Select text in any app and press Ctrl+C twice.", muted: false);
     }
@@ -467,7 +551,8 @@ internal sealed class TranslationPopup
     }
 
     /// <param name="sourceText">The header's left side, instead of the detected language.</param>
-    private void SetContent(string? from, string? to, string text, bool muted, string? sourceText = null)
+    /// <param name="notes">Muted lines under the text (the check's notes); null = none.</param>
+    private void SetContent(string? from, string? to, string text, bool muted, string? sourceText = null, string? notes = null)
     {
         _fitChecks = 0;
         App.Instance.ApplyPopupTheme(this);
@@ -479,6 +564,13 @@ internal sealed class TranslationPopup
         _text.Text = text;
         _sizer.Text = text;
         _text.Foreground = muted ? _mutedBrush : _textBrush;
+        _notes.Text = notes ?? "";
+        _notes.Visibility = notes is null ? Visibility.Collapsed : Visibility.Visible;
+        // The check has no languages to pick: only the engine is shown.
+        _arrow.Visibility = CheckMode ? Visibility.Collapsed : Visibility.Visible;
+        _targetButton.Visibility = CheckMode ? Visibility.Collapsed : Visibility.Visible;
+        _copyButton.ToolTip = CheckMode ? "Copy text" : "Copy translation";
+        UpdateTabs();
         _copyIcon.Text = CopyGlyph;
         _scroll.ScrollToTop();
         Place();
@@ -500,9 +592,45 @@ internal sealed class TranslationPopup
         _chevron.Foreground = _mutedBrush;
         _copyIcon.Foreground = _mutedBrush;
         _closeIcon.Foreground = _mutedBrush;
+        _notes.Foreground = _mutedBrush;
+        UpdateTabs();
         _acrylic.ApplyTheme(dark, translucent, tintOpacity);
         _shadowEffect.Opacity = Math.Clamp(shadowOpacity, 0, 100) / 100.0;
         _shadowHost.Visibility = shadowOpacity > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private (Border, TextBlock) Tab(string title, string tip, bool check)
+    {
+        var text = new TextBlock { FontFamily = TextFont, FontSize = 12, Text = title, VerticalAlignment = VerticalAlignment.Center };
+        var tab = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(7, 3, 7, 3),
+            Background = Brushes.Transparent,
+            VerticalAlignment = VerticalAlignment.Center,
+            Cursor = Cursors.Hand,
+            ToolTip = tip,
+            Child = text,
+        };
+        tab.MouseLeftButtonDown += (_, e) => e.Handled = true; // a click here switches, it doesn't drag
+        tab.MouseLeftButtonUp += (_, _) =>
+        {
+            if (CanSwitch && CheckMode != check)
+                ModeChosen?.Invoke(check);
+        };
+        return (tab, text);
+    }
+
+    /// <summary>The tab on show stands out: filled and in full colour; the other is muted.</summary>
+    private void UpdateTabs()
+    {
+        foreach (var (tab, text, check) in new[] { (_translateTab, _translateTabText, false), (_checkTab, _checkTabText, true) })
+        {
+            var on = CheckMode == check;
+            tab.Background = on ? _hoverBrush : Brushes.Transparent;
+            text.Foreground = on ? _textBrush : _mutedBrush;
+            text.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
+        }
     }
 
     private static SolidColorBrush Frozen(Color color)

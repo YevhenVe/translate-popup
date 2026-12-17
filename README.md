@@ -14,6 +14,8 @@ popup appears next to the pointer. Acrylic card with 16 px corners, follows ligh
   `руддщ vbh` → `hello мир`. Tray menu → **Fix wrong keyboard layout** switches it off.
 - Optional translation by meaning with Groq: tray menu → **Groq** → **Enter API key…** (free key from
   console.groq.com/keys). Google's translation shows first, Groq's replaces it; the header says which one you see.
+- **Translate | Check** tabs in the popup header (**Tab** switches right after the double Ctrl+C): Check has Groq
+  fix and smooth out English text, with short notes on what changed; Enter pastes it back. Needs the Groq key.
 - "Start with Windows" in the tray menu: off, Run key, Startup folder shortcut or Task Scheduler (per user, no admin).
 - Settings: `%AppData%\TranslatePopup\settings.json`.
 

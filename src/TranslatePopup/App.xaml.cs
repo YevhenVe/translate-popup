@@ -72,6 +72,28 @@ public partial class App : Application
             return;
         }
 
+        // Dev: --check <out-file> <text> checks English text with the Groq key saved in the settings, and writes
+        // the result (or the error) and how long it took.
+        if (e.Args is ["--check", var checkFile, .. var checkWords])
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            string report;
+            try
+            {
+                var input = string.Join(" ", checkWords).Replace("\\n", "\n");
+                var key = Settings.Load().GroqKey ?? throw new InvalidOperationException("no Groq key in the settings");
+                var r = Task.Run(() => Groq.CheckAsync(key.Trim(), input, CancellationToken.None)).GetAwaiter().GetResult();
+                report = $"OK {watch.ElapsedMilliseconds} ms\n{r.Text}\n" + string.Join("\n", r.Notes.Select(n => "• " + n));
+            }
+            catch (Exception ex)
+            {
+                report = $"FAIL {watch.ElapsedMilliseconds} ms: {ex.GetType().Name}: {ex.Message}";
+            }
+            System.IO.File.WriteAllText(checkFile, report);
+            Shutdown();
+            return;
+        }
+
         // Dev: --translate <out-file> <text> writes the translation (or the error) and how long it took.
         if (e.Args is ["--translate", var outFile, .. var words])
         {
@@ -134,6 +156,15 @@ public partial class App : Application
             return true;
         };
         _popup.TargetChosen += OnTargetChosen;
+        _popup.ModeChosen += OnModeChosen;
+        _keyboard.Tab = () =>
+        {
+            if (_popup is not { CanSwitchByTab: true } || _lastText is null)
+                return false;
+            var check = !_popup.CheckMode;
+            Dispatcher.BeginInvoke(() => OnModeChosen(check));
+            return true;
+        };
         _tray = new TrayIcon();
 
         // --demo-result "text": dev, show this text as if it were a translation (no Google), pinned on screen:
@@ -366,6 +397,73 @@ public partial class App : Application
         {
             try { await loading; } catch (TaskCanceledException) { }
         }
+    }
+
+    /// <summary>The popup's Translate | Check tabs (or Tab): the same text translated, or checked.</summary>
+    private void OnModeChosen(bool check)
+    {
+        if (_lastText is not { } text || _popup is not { IsOpen: true })
+            return;
+        if (check)
+            _ = CheckAndShowAsync(text, _lastAnchor);
+        else
+            _ = TranslateAndShowAsync(text, _lastAnchor);
+    }
+
+    private (string Source, TextCheck Result)? _lastCheck; // switching tabs back and forth asks Groq once
+
+    /// <summary>English text checked and smoothed out by Groq, with notes on what changed. Enter pastes it back.</summary>
+    private async Task CheckAndShowAsync(string text, Native.POINT anchor)
+    {
+        if (_popup is null)
+            return;
+        _pending?.Cancel();
+        var cts = _pending = new CancellationTokenSource();
+        _lastText = text;
+        _lastAnchor = anchor;
+        if (_lastCheck is { } cached && cached.Source == text)
+        {
+            _popup.ShowCheck(cached.Result);
+            return;
+        }
+        // The check needs Groq whether or not translations use it.
+        if (Settings.GroqKey is not { Length: > 0 } key)
+        {
+            _popup.ShowCheckError("Checking needs a Groq key: tray menu → Groq → Enter API key…");
+            return;
+        }
+        if (!LooksEnglish(text))
+        {
+            _popup.ShowCheckError("Check works with English text only for now.");
+            return;
+        }
+
+        _popup.ShowCheckLoading(anchor);
+        try
+        {
+            var result = await Groq.CheckAsync(key.Trim(), text, cts.Token);
+            if (cts.IsCancellationRequested)
+                return;
+            _lastCheck = (text, result);
+            if (_popup.IsOpen)
+                _popup.ShowCheck(result);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            // Superseded: another tab or a newer copy.
+        }
+        catch (Exception ex)
+        {
+            if (!cts.IsCancellationRequested && _popup.IsOpen)
+                _popup.ShowCheckError(ex is TranslateException t ? t.Message : "Check failed: " + ex.Message);
+        }
+    }
+
+    /// <summary>Mostly Latin letters: English as far as a quick look can tell (the model copes with the rest).</summary>
+    private static bool LooksEnglish(string text)
+    {
+        var letters = text.Where(char.IsLetter).ToList();
+        return letters.Count > 0 && letters.Count(c => c < 'ʰ') >= letters.Count * 0.7;
     }
 
     /// <summary>

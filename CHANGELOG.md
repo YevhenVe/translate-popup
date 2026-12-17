@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0 — 2026-12-17
+
+### Added
+- **Translate | Check** tabs in the popup header. Check sends English text to Groq, which fixes grammar,
+  spelling and articles and smooths out unnatural phrasing, keeping the meaning and tone; a few notes in
+  Russian under the text say what changed and why. Enter pastes the checked text over the selection, as with
+  a translation. Tab switches the tabs right after the double Ctrl+C (or in the popup once it has focus).
+  Needs a Groq key; English only for now.
+
 ## 0.4.2 — 2026-12-12
 
 ### Changed
